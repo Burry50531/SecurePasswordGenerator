@@ -2,6 +2,7 @@
 package com.example.securepasswordgenerator
 
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -13,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -20,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import com.example.securepasswordgenerator.data.AppSettings
 import com.example.securepasswordgenerator.data.AuthRepository
 import com.example.securepasswordgenerator.data.SettingsRepository
+import com.google.firebase.auth.FirebaseAuthException
 import kotlinx.coroutines.launch
 import java.security.SecureRandom
 
@@ -35,12 +38,56 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun getAuthErrorMessage(
+    exception: Exception,
+    registration: Boolean = false
+): String {
+    val errorCode = (exception as? FirebaseAuthException)?.errorCode
+
+    return when (errorCode) {
+        "ERROR_INVALID_EMAIL" ->
+            "Введено некоректну електронну пошту"
+
+        "ERROR_INVALID_CREDENTIAL",
+        "ERROR_WRONG_PASSWORD",
+        "ERROR_USER_NOT_FOUND" ->
+            "Неправильна електронна пошта або пароль"
+
+        "ERROR_USER_DISABLED" ->
+            "Цей обліковий запис заблоковано"
+
+        "ERROR_TOO_MANY_REQUESTS" ->
+            "Забагато спроб. Спробуйте пізніше"
+
+        "ERROR_NETWORK_REQUEST_FAILED" ->
+            "Помилка мережі. Перевірте Інтернет"
+
+        "ERROR_EMAIL_ALREADY_IN_USE" ->
+            "Ця електронна пошта вже зареєстрована"
+
+        "ERROR_WEAK_PASSWORD" ->
+            "Пароль занадто слабкий"
+
+        else -> {
+            val details = exception.localizedMessage
+                ?.takeIf { it.isNotBlank() }
+
+            if (registration) {
+                "Помилка реєстрації: ${details ?: "перевірте введені дані"}"
+            } else {
+                "Помилка входу: ${details ?: "перевірте введені дані та Інтернет"}"
+            }
+        }
+    }
+}
+
 @Composable
 fun PasswordGeneratorScreen() {
     val authRepository = remember { AuthRepository() }
     val settingsRepository = remember { SettingsRepository() }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
     val random = remember { SecureRandom() }
 
     var password by remember { mutableStateOf("") }
@@ -56,12 +103,19 @@ fun PasswordGeneratorScreen() {
 
     var email by remember { mutableStateOf("") }
     var accountPassword by remember { mutableStateOf("") }
+
     var isSignedIn by remember {
         mutableStateOf(authRepository.currentUser != null)
     }
 
     var message by remember { mutableStateOf("") }
+    var isError by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
+
+    fun showMessage(text: String, error: Boolean = false) {
+        message = text
+        isError = error
+    }
 
     fun generatePassword() {
         val chars = buildString {
@@ -72,8 +126,8 @@ fun PasswordGeneratorScreen() {
         }
 
         if (chars.isEmpty()) {
-            message = "Оберіть хоча б один тип символів"
             password = ""
+            showMessage("Оберіть хоча б один тип символів", true)
             return
         }
 
@@ -83,17 +137,18 @@ fun PasswordGeneratorScreen() {
             }
         }
 
-        message = "Пароль успішно створено"
+        showMessage("Пароль успішно створено")
 
         if (copyAfterGeneration) {
             clipboard.setText(AnnotatedString(password))
-            message = "Пароль створено та скопійовано"
+            showMessage("Пароль створено та скопійовано")
         }
     }
 
     fun loadSettings(userId: String) {
         scope.launch {
             isLoading = true
+
             try {
                 val settings = settingsRepository.getSettings(userId)
 
@@ -101,9 +156,12 @@ fun PasswordGeneratorScreen() {
                 showPassword = settings.showPassword
                 copyAfterGeneration = settings.copyAfterGeneration
 
-                message = "Налаштування завантажено"
+                showMessage("Налаштування завантажено")
             } catch (e: Exception) {
-                message = "Помилка завантаження: ${e.localizedMessage}"
+                showMessage(
+                    "Помилка завантаження налаштувань: ${e.localizedMessage ?: "невідома помилка"}",
+                    true
+                )
             } finally {
                 isLoading = false
             }
@@ -114,12 +172,13 @@ fun PasswordGeneratorScreen() {
         val user = authRepository.currentUser
 
         if (user == null) {
-            message = "Увійдіть, щоб зберегти налаштування"
+            showMessage("Увійдіть, щоб зберегти налаштування", true)
             return
         }
 
         scope.launch {
             isLoading = true
+
             try {
                 val settings = AppSettings(
                     defaultLength = length,
@@ -128,9 +187,12 @@ fun PasswordGeneratorScreen() {
                 )
 
                 settingsRepository.saveSettings(user.uid, settings)
-                message = "Налаштування збережено у Firebase"
+                showMessage("Налаштування збережено у Firebase")
             } catch (e: Exception) {
-                message = "Помилка збереження: ${e.localizedMessage}"
+                showMessage(
+                    "Помилка збереження: ${e.localizedMessage ?: "невідома помилка"}",
+                    true
+                )
             } finally {
                 isLoading = false
             }
@@ -203,9 +265,10 @@ fun PasswordGeneratorScreen() {
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(copyAfterGeneration, {
-                    copyAfterGeneration = it
-                })
+                Checkbox(
+                    copyAfterGeneration,
+                    { copyAfterGeneration = it }
+                )
                 Text("Копіювати після генерації")
             }
 
@@ -224,9 +287,9 @@ fun PasswordGeneratorScreen() {
                 onClick = {
                     if (password.isNotEmpty()) {
                         clipboard.setText(AnnotatedString(password))
-                        message = "Пароль скопійовано"
+                        showMessage("Пароль скопійовано")
                     } else {
-                        message = "Спочатку згенеруйте пароль"
+                        showMessage("Спочатку згенеруйте пароль", true)
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -242,6 +305,37 @@ fun PasswordGeneratorScreen() {
                 text = "Обліковий запис Firebase",
                 style = MaterialTheme.typography.titleLarge
             )
+
+            // Видиме повідомлення над полями Firebase
+            if (message.isNotBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isError) {
+                            MaterialTheme.colorScheme.errorContainer
+                        } else {
+                            MaterialTheme.colorScheme.primaryContainer
+                        }
+                    )
+                ) {
+                    Text(
+                        text = message,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        color = if (isError) {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        } else {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        },
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (isSignedIn) {
                 Text(
@@ -262,9 +356,11 @@ fun PasswordGeneratorScreen() {
                     onClick = {
                         authRepository.logout()
                         isSignedIn = false
-                        message = "Ви вийшли з облікового запису"
+                        accountPassword = ""
+                        showMessage("Ви вийшли з облікового запису")
                     },
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !isLoading
                 ) {
                     Text("Вийти")
                 }
@@ -276,7 +372,8 @@ fun PasswordGeneratorScreen() {
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Email
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
 
                 OutlinedTextField(
@@ -287,26 +384,49 @@ fun PasswordGeneratorScreen() {
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password
                     ),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
                 )
 
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Button(
                     onClick = {
+                        Toast.makeText(
+                            context,
+                            "Кнопку Увійти натиснуто",
+                            Toast.LENGTH_SHORT
+                        ).show()
+
+                        if (email.isBlank() || accountPassword.isBlank()) {
+                            showMessage(
+                                "Введіть електронну пошту та пароль",
+                                true
+                            )
+                            return@Button
+                        }
+
                         scope.launch {
                             isLoading = true
+                            showMessage("Перевірка даних...")
+
                             try {
                                 val user = authRepository.login(
-                                    email,
+                                    email.trim(),
                                     accountPassword
                                 )
+
                                 isSignedIn = true
                                 accountPassword = ""
+
+                                showMessage("Вхід успішний")
                                 loadSettings(user.uid)
-                                message = "Вхід успішний"
+
                             } catch (e: Exception) {
-                                message = "Помилка входу: ${e.localizedMessage}"
+                                showMessage(
+                                    getAuthErrorMessage(e),
+                                    true
+                                )
                             } finally {
                                 isLoading = false
                             }
@@ -320,15 +440,27 @@ fun PasswordGeneratorScreen() {
 
                 OutlinedButton(
                     onClick = {
+                        if (email.isBlank() || accountPassword.isBlank()) {
+                            showMessage(
+                                "Введіть електронну пошту та пароль",
+                                true
+                            )
+                            return@OutlinedButton
+                        }
+
                         scope.launch {
                             isLoading = true
+                            showMessage("Виконується реєстрація...")
+
                             try {
                                 val user = authRepository.register(
-                                    email,
+                                    email.trim(),
                                     accountPassword
                                 )
+
                                 isSignedIn = true
                                 accountPassword = ""
+
                                 settingsRepository.saveSettings(
                                     user.uid,
                                     AppSettings(
@@ -337,9 +469,17 @@ fun PasswordGeneratorScreen() {
                                         copyAfterGeneration = copyAfterGeneration
                                     )
                                 )
-                                message = "Реєстрація успішна"
+
+                                showMessage("Реєстрація успішна")
+
                             } catch (e: Exception) {
-                                message = "Помилка реєстрації: ${e.localizedMessage}"
+                                showMessage(
+                                    getAuthErrorMessage(
+                                        e,
+                                        registration = true
+                                    ),
+                                    true
+                                )
                             } finally {
                                 isLoading = false
                             }
@@ -353,12 +493,11 @@ fun PasswordGeneratorScreen() {
             }
 
             if (isLoading) {
+                Spacer(modifier = Modifier.height(12.dp))
                 CircularProgressIndicator()
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Text(message)
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 }
