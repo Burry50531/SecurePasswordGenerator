@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "283224480721",
+    "project_id": "passwordgenerator-d630e",
+    "storage_bucket": "passwordgenerator-d630e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:283224480721:android:04452c7b294944dfbf1ef0",
+        "android_client_info": {
+          "package_name": "com.example.securepasswordgenerator"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCzQcpRvVYahgeqd_aE6-ZASiYQCbMsKdI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
